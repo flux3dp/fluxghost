@@ -233,6 +233,8 @@ def check_camera_calibration(port):
     done = lambda m: m.get('status') in ('ok', 'fail', 'error', 'continue')  # noqa: E731
     ws.send('auto_pnp_detect 10')
     record('camera_calibration.auto_pnp_detect_without_data', ws.json_until(done).get('info') == 'NO_DATA')
+    ws.send('auto_pnp_tags 10')
+    record('camera_calibration.auto_pnp_tags_without_data', ws.json_until(done).get('info') == 'NO_DATA')
     ws.send('auto_pnp_match ' + json.dumps({'ref_points': [[0, 0], [10, 0], [0, 10], [10, 10]], 'blobs': [[]]}))
     reply = ws.json_until(done)
     record(

@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from fluxghost.debug import WRITE_DEBUG_IMG, debug_imwrite
-from fluxghost.utils.camera.auto_pnp import WEAK_MIN_AREA, detect_marks, match_marks
+from fluxghost.utils.camera.auto_pnp import WEAK_MIN_AREA, detect_marks, detect_tags, match_marks
 from fluxghost.utils.camera.calibration import (
     calibrate_camera,
     calibrate_fisheye_camera,
@@ -52,6 +52,7 @@ def camera_calibration_api_mixin(cls):
                 'solve_pnp_calculate': [self.cmd_solve_pnp_calculate],
                 'auto_pnp_detect': [self.cmd_auto_pnp_detect],
                 'auto_pnp_match': [self.cmd_auto_pnp_match],
+                'auto_pnp_tags': [self.cmd_auto_pnp_tags],
                 'check_pnp': [self.cmd_check_pnp],
                 'update_data': [self.cmd_update_data],
                 'extrinsic_regression': [self.cmd_extrinsic_regression],
@@ -427,6 +428,24 @@ def camera_calibration_api_mixin(cls):
                 weak = detect_marks(img, k, d, min_area=WEAK_MIN_AREA, is_fisheye=is_fisheye)
                 logger.info('[auto_pnp] detect: %d blobs, %d weak', len(blobs), len(weak))
                 self.send_ok(blobs=blobs, weak=weak)
+
+            self.set_binary_helper(BinaryUploadHelper(int(message.split(' ')[0]), upload_callback))
+            self.send_json(status='continue')
+
+        def cmd_auto_pnp_tags(self, message):
+            if self.calibration_params.get('k') is None:
+                self.send_json(status='fail', info='NO_DATA', reason='No calibration data found')
+                return
+            k = self.calibration_params['k']
+            d = self.calibration_params['d']
+            is_fisheye = self.calibration_params.get('is_fisheye', True)
+
+            def upload_callback(buf):
+                img = cv2.cvtColor(np.array(Image.open(io.BytesIO(buf)).convert('RGB')), cv2.COLOR_RGB2BGR)
+                debug_imwrite('auto-pnp-tags-input.png', img)
+                tags, rejected = detect_tags(img, k, d, is_fisheye=is_fisheye)
+                logger.info('[auto_pnp] tags: %s, %d rejected', [t['id'] for t in tags], rejected)
+                self.send_ok(tags=tags, rejected=rejected)
 
             self.set_binary_helper(BinaryUploadHelper(int(message.split(' ')[0]), upload_callback))
             self.send_json(status='continue')
