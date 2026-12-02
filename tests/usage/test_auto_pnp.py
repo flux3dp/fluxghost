@@ -16,6 +16,7 @@ from fluxghost.utils.camera.auto_pnp import (
     HIGH_RESIDUAL,
     NOT_ENOUGH_MARKS,
     detect_marks,
+    detect_tags,
     gate,
     match_grid,
     match_marks,
@@ -27,6 +28,13 @@ from tests.usage._harness import WS, Server
 FIXTURE_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'auto_pnp')
 FIXTURE = os.path.join(FIXTURE_DIR, 'fbm2_unit2_blobs.json')
 PHOTO = os.path.join(FIXTURE_DIR, 'fbm2_unit2_exp75.jpg')  # the exposure-75 photo the '75' blob list came from
+# Promark, 220 mm lens: frames as Beam Studio sends them (turned 180 degrees, 2400 x 1600) of four 20 mm tags on
+# black card, ids 8 / 9 / 6 / 4 at bed (20, 20) / (180, 20) / (20, 180) / (180, 180); the second frame has two
+# more sets of the same ids moved inward, so every id three times
+TAGS_PHOTO = os.path.join(FIXTURE_DIR, 'fpm1_220_tags.jpg')
+TAGS_THREE_SETS_PHOTO = os.path.join(FIXTURE_DIR, 'fpm1_220_tags_three_sets.jpg')
+TAGS_PARAMS = os.path.join(FIXTURE_DIR, 'fpm1_220_params.json')
+TAG_ORIGINS = {8: (20, 20), 9: (180, 20), 6: (20, 180), 4: (180, 180)}
 
 
 class TestMatchGridOnPhotos(unittest.TestCase):
@@ -386,3 +394,58 @@ class TestMergeExposures(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestTags(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(TAGS_PARAMS) as f:
+            params = json.load(f)
+        cls.k, cls.d = np.array(params['k']), np.array(params['d'])
+
+    def test_four_tags_with_their_corners_in_order(self):
+        tags, _ = detect_tags(cv2.imread(TAGS_PHOTO), self.k, self.d)
+        self.assertEqual(sorted(t['id'] for t in tags), [4, 6, 8, 9])
+        img = np.float32([c for t in tags for c in t['corners']])
+        bed = np.float32(
+            [
+                (x + dx, y + dy)
+                for t in tags
+                for x, y in [TAG_ORIGINS[t['id']]]
+                for dx, dy in ((0, 0), (20, 0), (20, 20), (0, 20))
+            ]
+        )
+        model, _ = cv2.findHomography(img, bed, 0)
+        off = np.linalg.norm(cv2.perspectiveTransform(img.reshape(-1, 1, 2), model).reshape(-1, 2) - bed, axis=1)
+        # 0.55 mm rms measured, most of it the burn spread that makes every tag about 0.6 mm larger; a corner
+        # paired with the wrong one is 20 mm off
+        self.assertLess(np.sqrt((off**2).mean()), 0.7)
+
+    def test_every_copy_of_an_id(self):
+        tags, _ = detect_tags(cv2.imread(TAGS_THREE_SETS_PHOTO), self.k, self.d)
+        self.assertEqual(sorted(t['id'] for t in tags), [4, 4, 4, 6, 6, 6, 8, 8, 8, 9, 9, 9])
+
+    def test_nothing_on_a_frame_without_tags(self):
+        self.assertEqual(detect_tags(cv2.imread(PHOTO), self.k, self.d)[0], [])
+
+    def test_over_websocket(self):
+        server = Server()
+        ws = WS(server.port, '/ws/camera-calibration', timeout=60)
+        reply = lambda: ws.json_until(lambda m: m.get('status') in ('ok', 'fail', 'error', 'continue'))  # noqa: E731
+        try:
+            with open(TAGS_PHOTO, 'rb') as f:
+                photo = f.read()
+            ws.send('auto_pnp_tags %d' % len(photo))
+            self.assertEqual(reply().get('info'), 'NO_DATA')
+            ws.send('update_data ' + json.dumps({'k': self.k.tolist(), 'd': self.d.tolist()}))
+            self.assertEqual(reply()['status'], 'ok')
+            ws.send('auto_pnp_tags %d' % len(photo))
+            self.assertEqual(reply()['status'], 'continue')
+            ws.send(photo, opcode=2)
+            res = reply()
+            self.assertEqual(res['status'], 'ok')
+            self.assertEqual(sorted(t['id'] for t in res['tags']), [4, 6, 8, 9])
+            self.assertTrue(all(len(t['corners']) == 4 for t in res['tags']))
+        finally:
+            ws.close()
+            server.stop()

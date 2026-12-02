@@ -159,6 +159,20 @@ The values in `fluxghost/utils/camera/auto_pnp.py` and what each one rests on. M
 
 Matching time: nothing measurable when all marks are found (the first complete, well-fitting hypothesis returns). With marks missing every seed is tried: 1 to 2 s at 40 blobs, 6 to 9 s at 75 to 95 blobs (`fbm2`, seven exposures merged). For the nested-rectangle layouts a seed must also explain half of the other marks before it is refined, which took a 54-blob failing photo from 41 s to 2 s; over-exposed photos (about 90 blobs) still take 20 to 40 s and fail, so callers should not shoot above the exposure where the marks wash out.
 
+### `auto_pnp_tags <file_length>`
+
+Promark's automatic step (since 2.5.9), in place of `auto_pnp_detect` and `auto_pnp_match`: the marks are four ArUco tags, which carry their own identity, so there is nothing to match. Requires stored `k`/`d` (else the `NO_DATA` failure above). `← {"status": "continue"}` → binary upload of the camera frame.
+
+`detect_tags` ([fluxghost/utils/camera/auto_pnp.py](../../fluxghost/utils/camera/auto_pnp.py)) looks for `DICT_4X4_50` tags engraved bright on black card (`detectInvertedMarker`), refines the corners to sub-pixel and undistorts them like `auto_pnp_detect` does its blob centres, into the px space `solve_pnp_calculate` takes.
+
+```
+← {"status": "ok", "tags": [{"id": <n>, "corners": [[x, y], [x, y], [x, y], [x, y]]}, ...], "rejected": <n>}
+```
+
+Every tag found is returned, a repeated id included (a sheet engraved twice): picking the ids, and failing on a repeat, is the caller's. `corners` run clockwise from the tag's own top-left corner, whichever way the frame is turned. `rejected` counts candidate squares that did not decode, for the log.
+
+`TAG_IGNORED_MARGIN` (0.33, OpenCV's `perspectiveRemoveIgnoredMarginPerCell`, default 0.13): each cell is read from its middle third only. The engraving spreads into the dark cells (a lone dark cell shows about two thirds of a cell wide), and with the default some tags did not decode at 2400 px width in 1 to 3 of 6 frames; at 0.33 every tag decoded in every frame (one Promark MOPA 100 W, 220 mm lens, three engraving speeds, 20 mm tags at about 2.3 px per mm). The same spread makes each tag about 0.3 mm larger per side; it moves every corner outward but no tag centre. Fixtures: `fpm1_220_tags*.jpg` in `tests/usage/fixtures/auto_pnp/`.
+
 ### `check_pnp <args_json>`
 
 Verification render. `args_json` = `{"size": <file_length>, "dh": <float>, "grid": {"x": [start, end, step], "y": [start, end, step]}, "params": {"k", "d", "is_fisheye"?, ...}}` where `params` additionally carries either `rvec`/`tvec` (single extrinsic) or `rvecs`/`tvecs` (per-region dicts for wide-angle V4, keys like `topLeft` ... `bottomRight`, see `calculate_regional_perspective_points` in [fluxghost/utils/camera/perspective.py](../../fluxghost/utils/camera/perspective.py)). `← {"status": "continue"}` → binary upload → `← <binary JPEG: perspective-corrected image>`. If neither extrinsic form is present: `{"status": "fail", "reason": "No pnp provided"}`. No `ok` JSON follows the image.

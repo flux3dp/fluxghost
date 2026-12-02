@@ -39,6 +39,11 @@ SEED_ASPECT = 2.5
 # finished match. A homography absorbs any stretch, so a pattern of other proportions fits without residual
 MAX_ANISOTROPY = 1.25
 
+# Promark marks: ArUco tags, engraved bright on black card. Reading only the middle of each cell (default 0.13)
+# keeps the burn spread, which narrows the dark cells, from flipping bits
+TAG_DICT = cv2.aruco.DICT_4X4_50
+TAG_IGNORED_MARGIN = 0.33
+
 NOT_ENOUGH_MARKS = 'NOT_ENOUGH_MARKS'
 HIGH_RESIDUAL = 'HIGH_RESIDUAL'
 
@@ -55,6 +60,24 @@ def undistort_centers(raw_xy, k, d, is_fisheye=True):
         # wide-angle k / d, where the manual flow finds its points on the exactly remapped photo
         return cv2.undistortPointsIter(pts, k, d, None, k, PINHOLE_UNDISTORT_CRITERIA).reshape(-1, 2)
     return cv2.fisheye.undistortPoints(pts + (L_PAD, T_PAD), k, d, np.eye(3), k).reshape(-1, 2)
+
+
+def detect_tags(img, k, d, is_fisheye=True):
+    """Inverted ArUco tags on a raw frame: ([{'id', 'corners'}], number of rejected candidates).
+
+    Every tag found is returned, a repeated id included; telling which ids to use is the caller's job. Corners run
+    clockwise from the tag's own top-left whichever way the frame is turned, undistorted like detect_marks.
+    """
+    params = cv2.aruco.DetectorParameters()
+    params.detectInvertedMarker = True
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    params.perspectiveRemoveIgnoredMarginPerCell = TAG_IGNORED_MARGIN
+    detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(TAG_DICT), params)
+    corners, ids, rejected = detector.detectMarkers(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    if ids is None:
+        return [], len(rejected)
+    und = undistort_centers(np.concatenate(corners).reshape(-1, 2), k, d, is_fisheye).reshape(-1, 4, 2)
+    return [{'id': int(i), 'corners': c.tolist()} for i, c in zip(ids.ravel(), und)], len(rejected)
 
 
 def merge_exposures(blob_lists):

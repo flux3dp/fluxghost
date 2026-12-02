@@ -1,0 +1,35 @@
+{
+ "note": "Promark (fpm1) MOPA 100 W, 220 mm lens: k / d of the unit the photos are from, as stored in Beam Studio (confirmed 2026-11-27). The photos are webcam frames cropped to 3:2 and scaled to 2400 x 1600 the way Chrome does, then turned 180 degrees as getPicture({ rotate180 }) does",
+ "k": [
+  [
+   1136.0875201365252,
+   1.5319886065327764,
+   2341.7269158488275
+  ],
+  [
+   0.0,
+   1138.838597988996,
+   1640.2315169088197
+  ],
+  [
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "d": [
+  [
+   0.0
+  ],
+  [
+   0.6819402231571366
+  ],
+  [
+   -2.6177816129495355
+  ],
+  [
+   2.561682934823673
+  ]
+ ],
+ "is_fisheye": true
+}
