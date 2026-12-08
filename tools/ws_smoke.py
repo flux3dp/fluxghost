@@ -224,6 +224,28 @@ def check_camera(port, pem):
             frame = payload
             break
     record('camera.frame', frame is not None and frame[:4] == b'\x89PNG', 'len=%s' % (len(frame) if frame else 0))
+    # camera pose check needs v4 extrinsics; the simulated device has none, so the command must say so
+    ws.send('set_pose_check {"enabled": true}')
+    reply = ws.json_until(lambda m: m.get('status') in ('ok', 'error'))
+    record('camera.pose_check_without_params', reply.get('error') == ['No fisheye params'], 'reply=%r' % (reply,))
+    ws.close()
+
+
+def check_camera_calibration(port):
+    # device-free: automatic solve-PnP needs k/d first, and a match with no blobs is a fail with a reason
+    ws = WS(port, '/ws/camera-calibration')
+    done = lambda m: m.get('status') in ('ok', 'fail', 'error', 'continue')  # noqa: E731
+    ws.send('auto_pnp_detect 10')
+    record('camera_calibration.auto_pnp_detect_without_data', ws.json_until(done).get('info') == 'NO_DATA')
+    ws.send('auto_pnp_tags 10')
+    record('camera_calibration.auto_pnp_tags_without_data', ws.json_until(done).get('info') == 'NO_DATA')
+    ws.send('auto_pnp_match ' + json.dumps({'ref_points': [[0, 0], [10, 0], [0, 10], [10, 10]], 'blobs': [[]]}))
+    reply = ws.json_until(done)
+    record(
+        'camera_calibration.auto_pnp_match_no_blobs',
+        reply.get('status') == 'fail' and reply.get('reason') == 'NOT_ENOUGH_MARKS',
+        'reply=%r' % (reply,),
+    )
     ws.close()
 
 
@@ -453,6 +475,7 @@ def main():
             check_camera(port, pem)
 
         check_camera_transform(port)
+        check_camera_calibration(port)
         check_toolpath(port)
         check_opencv(port)
         check_galvo_coupon(port)
