@@ -44,7 +44,7 @@ MAX_ANISOTROPY = 1.25
 # How long match_grid searches before it returns the best fit found so far. Without every mark fitting within
 # r_max the search runs through every seed, which took minutes on a photo with a few hundred blobs; Beam Studio
 # gives up on a command after 2 minutes, and a search it no longer waits for keeps the connection busy
-MATCH_TIME_LIMIT_S = 90.0
+MATCH_TIME_LIMIT_S = 110.0
 
 # Promark marks: ArUco tags, engraved bright on black card. Reading only the middle of each cell (default 0.13)
 # keeps the burn spread, which narrows the dark cells, from flipping bits
