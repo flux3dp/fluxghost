@@ -10,6 +10,8 @@ Only physical assumption: bed +x runs along image +x and bed +y along image +y (
 by 90 degrees).
 """
 
+import time
+
 import cv2
 import numpy as np
 from scipy.spatial import cKDTree
@@ -36,8 +38,13 @@ FILL_MIN_FRACTION = 0.875
 # How far perspective may stretch a cell's width / height ratio in the image before a seed is not worth trying
 SEED_ASPECT = 2.5
 # Nested-rectangle layouts only: how far the image scale along bed x may differ from the one along bed y in a
-# finished match. A homography absorbs any stretch, so a pattern of other proportions fits without residual
+# finished match. A homography absorbs any stretch, so a pattern of other proportions fits without residual.
+# A camera that looks at the marks obliquely passes its own (auto_pnp_match max_anisotropy)
 MAX_ANISOTROPY = 1.25
+# How long match_grid searches before it returns the best fit found so far. Without every mark fitting within
+# r_max the search runs through every seed, which took minutes on a photo with a few hundred blobs; Beam Studio
+# gives up on a command after 2 minutes, and a search it no longer waits for keeps the connection busy
+MATCH_TIME_LIMIT_S = 90.0
 
 # Promark marks: ArUco tags, engraved bright on black card. Reading only the middle of each cell (default 0.13)
 # keeps the burn spread, which narrows the dark cells, from flipping bits
@@ -157,12 +164,12 @@ def _upright(model, bed):
     return ex[0] > abs(ex[1]) and ey[1] > abs(ey[0])
 
 
-def _isotropic(model, bed):
-    """Whether a millimetre along bed x and one along bed y are about as long in the image (MAX_ANISOTROPY)."""
+def _isotropic(model, bed, max_anisotropy=MAX_ANISOTROPY):
+    """Whether a millimetre along bed x and one along bed y are about as long in the image (max_anisotropy)."""
     c = bed.mean(axis=0)
     q = cv2.perspectiveTransform(np.array([c, c + (1, 0), c + (0, 1)]).reshape(-1, 1, 2), model).reshape(-1, 2)
     ratio = np.linalg.norm(q[1] - q[0]) / np.linalg.norm(q[2] - q[0])
-    return 1 / MAX_ANISOTROPY <= ratio <= MAX_ANISOTROPY
+    return 1 / max_anisotropy <= ratio <= max_anisotropy
 
 
 def _usable(model):
@@ -173,7 +180,16 @@ def _residuals(model, und, bed):
     return cv2.perspectiveTransform(und.reshape(-1, 1, 2), np.linalg.inv(model)).reshape(-1, 2) - bed
 
 
-def match_grid(und, bed, neighbours=16, iterations=6, r_max=R_MAX_MM, tight_tol=TIGHT_TOL_MM):
+def match_grid(
+    und,
+    bed,
+    neighbours=16,
+    iterations=6,
+    r_max=R_MAX_MM,
+    tight_tol=TIGHT_TOL_MM,
+    max_anisotropy=MAX_ANISOTROPY,
+    time_limit=MATCH_TIME_LIMIT_S,
+):
     """Assign blobs to grid positions.
 
     :param und: undistorted blob centres, px
@@ -182,7 +198,11 @@ def match_grid(und, bed, neighbours=16, iterations=6, r_max=R_MAX_MM, tight_tol=
         caller gates with: a complete but poorer fit (a stray in a mark's place) would otherwise end the search
         before the right one is tried
     :param tight_tol: the settling tolerance (mm); must exceed what the homography cannot model on this camera
-    :return: (blob index per grid position or -1, rms residual to the homography in mm), (None, inf) if no fit
+    :param max_anisotropy: nested layouts only, the largest ratio of the image scale along bed x to the one along
+        bed y (either way round) of a finished match
+    :param time_limit: seconds; past it the best fit so far is returned and timed_out is set
+    :return: (blob index per grid position or -1, rms residual to the homography in mm, timed_out),
+        (None, inf, timed_out) if no fit
     """
     und = np.asarray(und, np.float64).reshape(-1, 2)
     bed = np.asarray(bed, np.float64).reshape(-1, 2)
@@ -198,7 +218,7 @@ def match_grid(und, bed, neighbours=16, iterations=6, r_max=R_MAX_MM, tight_tol=
             cells.append((pos[(x, y)], pos[(right[0], y)], pos[(x, below[0])], pos[(right[0], below[0])]))
             ratios.append((right[0] - x) / (below[0] - y))
     if not cells:
-        return None, np.inf
+        return None, np.inf, False
     nested = len(bed) < len(xs) * len(ys)
     if nested:
         # a cell's corners are not each other's nearest marks here, so a seed may be any blobs
@@ -217,12 +237,17 @@ def match_grid(und, bed, neighbours=16, iterations=6, r_max=R_MAX_MM, tight_tol=
     # ponytail: every plausible (blob, right, lower) seed times every cell, in Python. Instant when all marks are
     # there (early return), seconds when marks are missing. Vectorise the assignment or rank seeds by blob size
     # if that failure path must be faster.
+    deadline = time.monotonic() + time_limit
     for a in range(len(und)):
+        if time.monotonic() > deadline:
+            return best[2], best[1], True
         near = np.argsort(np.linalg.norm(und - und[a], axis=1))[1 : neighbours + 1]
         for b in near:
             ab = und[b] - und[a]
             if ab[0] <= abs(ab[1]):  # right neighbour: mostly along image +x, as _upright requires of the result
                 continue
+            if time.monotonic() > deadline:
+                return best[2], best[1], True
             for c in near:
                 ac = und[c] - und[a]
                 if c == b or ac[1] <= abs(ac[0]):
@@ -282,15 +307,19 @@ def match_grid(und, bed, neighbours=16, iterations=6, r_max=R_MAX_MM, tight_tol=
                         continue
                     ok = assign >= 0
                     # only the finished fit is checked for proportions: one cell alone extrapolates too badly
-                    if ok.sum() < 4 or not _upright(model, bed) or (nested and not _isotropic(model, bed)):
+                    if (
+                        ok.sum() < 4
+                        or not _upright(model, bed)
+                        or (nested and not _isotropic(model, bed, max_anisotropy))
+                    ):
                         continue
                     rms = float(np.sqrt((_residuals(model, und[assign[ok]], bed[ok]) ** 2).sum(axis=1).mean()))
                     if ok.sum() > best[0] or (ok.sum() == best[0] and rms < best[1]):
                         best = (int(ok.sum()), rms, assign.copy())
                         # every mark, fitting well: no other hypothesis can beat it by enough to matter
                         if best[0] == len(bed) and rms <= r_max:
-                            return best[2], best[1]
-    return best[2], best[1]
+                            return best[2], best[1], False
+    return best[2], best[1], False
 
 
 def fill_missing(assign, und, bed, weak):
@@ -332,7 +361,9 @@ def gate(matched, total, rms, r_max=R_MAX_MM):
     return None
 
 
-def match_marks(blob_lists, ref_points, weak_lists=None, r_max=None, tight_tol=None):
+def match_marks(
+    blob_lists, ref_points, weak_lists=None, r_max=None, tight_tol=None, max_anisotropy=None, time_limit=None
+):
     """auto_pnp_match: blobs per exposure ([x, y, size, contrast], undistorted px) -> one image point per ref point.
 
     :return: dict with points (per ref point, [x, y] or None), matched, filled, rms, reason (None when accepted), and
@@ -344,7 +375,13 @@ def match_marks(blob_lists, ref_points, weak_lists=None, r_max=None, tight_tol=N
     und = np.array([b[:2] for b in blobs], np.float64).reshape(-1, 2)
     r_max = R_MAX_MM if r_max is None else r_max
     tight_tol = TIGHT_TOL_MM if tight_tol is None else tight_tol
-    assign, rms = match_grid(und, bed, r_max=r_max, tight_tol=tight_tol) if len(und) >= 4 else (None, np.inf)
+    max_anisotropy = MAX_ANISOTROPY if max_anisotropy is None else max_anisotropy
+    time_limit = MATCH_TIME_LIMIT_S if time_limit is None else time_limit
+    assign, rms, timed_out = (
+        match_grid(und, bed, r_max=r_max, tight_tol=tight_tol, max_anisotropy=max_anisotropy, time_limit=time_limit)
+        if len(und) >= 4
+        else (None, np.inf, False)
+    )
     if assign is None:
         assign = np.full(len(bed), -1)
     weak = [b[:2] for blobs in weak_lists or [] for b in blobs]
@@ -367,4 +404,5 @@ def match_marks(blob_lists, ref_points, weak_lists=None, r_max=None, tight_tol=N
         'filled': filled,
         'rms': None if np.isinf(rms) else rms,
         'reason': gate(matched, len(bed), rms, r_max),
+        'timed_out': timed_out,
     }

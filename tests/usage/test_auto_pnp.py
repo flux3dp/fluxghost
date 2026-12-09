@@ -49,7 +49,7 @@ class TestMatchGridOnPhotos(unittest.TestCase):
     def run_match(self, exposures):
         blobs = merge_exposures([self.data['exposures'][e] for e in exposures])
         raw = np.array([b[:2] for b in blobs])
-        assign, rms = match_grid(undistort_centers(raw, self.k, self.d), self.bed)
+        assign, rms, _ = match_grid(undistort_centers(raw, self.k, self.d), self.bed)
         # the mark each grid position really is, as a blob index (-1 when this photo does not show it)
         dist = np.linalg.norm(self.marks[:, None] - raw[None], axis=2)
         truth = np.where(dist.min(axis=1) < 3, dist.argmin(axis=1), -1)
@@ -83,7 +83,7 @@ class TestMatchGridOnPhotos(unittest.TestCase):
         return undistort_centers(np.vstack([raw[keep], *strays]), self.k, self.d)
 
     def assert_only_real_marks(self, und, covered):
-        assign, rms = match_grid(und, self.bed)
+        assign, rms, _ = match_grid(und, self.bed)
         self.assertEqual((assign >= 0).sum(), 16 - len(covered))
         self.assertTrue((assign[covered] == -1).all())
         self.assertLess(rms, 0.75)
@@ -203,6 +203,22 @@ class TestAutoPnpWebsocket(unittest.TestCase):
             self.assertEqual(len(failed['points']), 16)
             self.assertIn('predicted', failed)
             self.assertIn(None, failed['points'])
+            self.assertFalse(failed['timed_out'])
+            # the caller's anisotropy limit reaches the matcher (fhx2galvo: its true match is past the default)
+            with open(os.path.join(FIXTURE_DIR, 'fhx2galvo_laser_head_8_marks.json')) as f:
+                oblique = json.load(f)
+            ws.send(
+                'auto_pnp_match '
+                + json.dumps(
+                    {
+                        'ref_points': oblique['ref_points'],
+                        'blobs': [oblique['sheet']['blobs']],
+                        'r_max': 0.5,
+                        'max_anisotropy': 1.4,
+                    }
+                )
+            )
+            self.assertEqual(self.reply(ws)['status'], 'ok')
         finally:
             ws.close()
 
@@ -330,6 +346,43 @@ class TestNestedRectangles(unittest.TestCase):
         self.assertEqual((res['matched'], res['reason']), (0, NOT_ENOUGH_MARKS))
 
 
+class TestObliqueNestedRectangles(unittest.TestCase):
+    """fhx2galvo laser head: its camera looks at the 8 marks obliquely, so a true match is 1.28 times larger along
+    bed x than along bed y in the image, past the default MAX_ANISOTROPY. Beam Studio passes its own limit."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(FIXTURE_DIR, 'fhx2galvo_laser_head_8_marks.json')) as f:
+            cls.data = json.load(f)
+
+    def match(self, case, **kwargs):
+        res = match_marks([self.data[case]['blobs']], self.data['ref_points'], **kwargs)
+        pairs = zip(res['points'], self.data[case]['marks'])
+        wrong = [p for p, m in pairs if p is not None and np.hypot(p[0] - m[0], p[1] - m[1]) > 2]
+        return res, wrong
+
+    def test_default_limit_turns_the_true_match_down(self):
+        res, _ = self.match('sheet', r_max=0.5)
+        self.assertEqual(res['reason'], NOT_ENOUGH_MARKS)
+        self.assertLess(res['matched'], 8)
+
+    def test_the_callers_limit_takes_every_mark(self):
+        res, wrong = self.match('sheet', r_max=0.5, max_anisotropy=1.4)
+        self.assertEqual((res['matched'], res['reason'], res['timed_out']), (8, None, False))
+        self.assertEqual(wrong, [])
+
+    def test_a_sheet_engraved_short_in_y_is_still_turned_down(self):
+        # 145 x 80 marks for a 145 x 100 reference: 1.6 times larger along x, which the oblique limit must not take
+        res, _ = self.match('short_y', r_max=0.5, max_anisotropy=1.4)
+        self.assertIsNotNone(res['reason'])
+
+    def test_search_returns_what_it_has_when_time_runs_out(self):
+        res, wrong = self.match('sheet', r_max=0.5, max_anisotropy=1.4, time_limit=0)
+        self.assertTrue(res['timed_out'])
+        self.assertEqual(res['reason'], NOT_ENOUGH_MARKS)
+        self.assertEqual(wrong, [])
+
+
 class TestWideAnglePinhole(unittest.TestCase):
     """fhx2rf wide-angle: with k1 fixed at 0 a homography leaves up to 2.5 mm, more than the default settling."""
 
@@ -379,7 +432,7 @@ class TestMatchGridSynthetic(unittest.TestCase):
         strays = np.array([(150.0, 180.0), (1900.0, 1400.0), (1000.0, 60.0)])
         order = np.random.default_rng(0).permutation(len(img) + len(strays))
         und = np.vstack([img, strays])[order]
-        assign, rms = match_grid(und, bed)
+        assign, rms, _ = match_grid(und, bed)
         np.testing.assert_array_equal(order[assign], np.arange(16))
         self.assertLess(rms, 0.01)
 

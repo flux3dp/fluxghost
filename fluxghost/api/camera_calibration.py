@@ -451,17 +451,28 @@ def camera_calibration_api_mixin(cls):
         def cmd_auto_pnp_match(self, message):
             args = json.loads(message)
             res = match_marks(
-                args['blobs'], args['ref_points'], args.get('weak'), args.get('r_max'), args.get('tight_tol')
+                args['blobs'],
+                args['ref_points'],
+                args.get('weak'),
+                args.get('r_max'),
+                args.get('tight_tol'),
+                args.get('max_anisotropy'),
             )
             logger.info(
-                '[auto_pnp] match: %d/%d marks (%d from weak blobs), rms %s mm, %s',
+                '[auto_pnp] match: %d/%d marks (%d from weak blobs), rms %s mm, %s%s',
                 res['matched'],
                 len(args['ref_points']),
                 res['filled'],
                 res['rms'],
                 res['reason'] or 'accepted',
+                ', search timed out' if res['timed_out'] else '',
             )
-            extra = {'matched': res['matched'], 'filled': res['filled'], 'rms': res['rms']}
+            extra = {
+                'matched': res['matched'],
+                'filled': res['filled'],
+                'rms': res['rms'],
+                'timed_out': res['timed_out'],
+            }
             if res['reason']:
                 # the points go along: after HIGH_RESIDUAL the caller may let the user keep them, and after
                 # NOT_ENOUGH_MARKS place the missing ones by hand, starting from the predicted positions
