@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from fluxghost.utils.camera.auto_pnp import find_tags
 from fluxghost.utils.camera.corner_detection.find_corners import find_blob_centers
 
 from .misc import BinaryHelperMixin, BinaryUploadHelper, OnTextMessageMixin
@@ -23,6 +24,7 @@ def opencv_mixin(cls):
                 'upload': [self.cmd_upload_image],
                 'sharpen': [self.cmd_sharpen],
                 'detect_blobs': [self.cmd_detect_blobs],
+                'detect_tags': [self.cmd_detect_tags],
                 'image_contour': [self.cmd_image_contour],
             }
             self.imgs = {}
@@ -80,6 +82,21 @@ def opencv_mixin(cls):
                 self.send_ok(points=[[float(x), float(y)] for x, y in centers])
 
             helper = BinaryUploadHelper(int(file_length), upload_callback)
+            self.set_binary_helper(helper)
+            self.send_json(status='continue')
+
+        def cmd_detect_tags(self, params):
+            # detect_tags <file_length>
+            # Printed (dark on bright) ArUco tags, corners in the image's own px
+            file_length = int(params.split(' ', 1)[0])
+
+            def upload_callback(buf):
+                img = Image.open(io.BytesIO(buf)).convert('RGB')
+                ids, corners, rejected = find_tags(cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR))
+                logger.info('Detected tags {} ({} rejected)'.format(ids, rejected))
+                self.send_ok(tags=[{'id': i, 'corners': c.tolist()} for i, c in zip(ids, corners)])
+
+            helper = BinaryUploadHelper(file_length, upload_callback)
             self.set_binary_helper(helper)
             self.send_json(status='continue')
 

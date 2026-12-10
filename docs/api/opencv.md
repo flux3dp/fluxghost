@@ -2,7 +2,7 @@
 
 `ws://127.0.0.1:8000/ws/opencv`
 
-General OpenCV image service. The client uploads an image once (keyed by its URL), then can request unsharp-mask sharpening of that cached image; the sharpened result is returned as a PNG binary frame. It also provides one-shot circular-blob detection (`detect_blobs`) used by Beam Studio's Print and Cut alignment.
+General OpenCV image service. The client uploads an image once (keyed by its URL), then can request unsharp-mask sharpening of that cached image; the sharpened result is returned as a PNG binary frame. It also provides one-shot circular-blob detection (`detect_blobs`) and ArUco tag detection (`detect_tags`) used by Beam Studio's Print and Cut alignment.
 
 - **Handler**: `fluxghost/api/opencv.py` (`opencv_mixin`), wrapper `fluxghost/websocket/opencv.py`, route `fluxghost/http_websocket_route.py:29` - **Beam Studio client**: `packages/core/src/web/helpers/api/open-cv.ts` (`OpenCVWebSocket`, used by the Sharpen dialog `app/components/dialogs/image/Sharpen.tsx`)
 
@@ -59,6 +59,21 @@ Response `points` are blob centers in image pixel coordinates.
 ```
 
 - **Beam Studio client**: `OpenCVWebSocket.detectBlobs` (`packages/core/src/web/helpers/api/open-cv.ts`), used by `app/components/dialogs/PrintAndCut/utils/alignByCamera.ts`.
+
+### `detect_tags <file_length>`
+
+Detects printed ArUco tags (`DICT_4X4_50`, dark on bright) with `find_tags` in `fluxghost/utils/camera/auto_pnp.py` — the detector behind `auto_pnp_tags` on `/ws/camera-calibration`, here without inverted polarity and without undistortion: the image is expected to be rectified already (Beam Studio sends its preview image). One-shot command like `detect_blobs`, decoded the same way.
+
+Response `tags` holds every tag found, a repeated id included; picking the ids to use is the client's job. `corners` are in image pixel coordinates, refined to sub-pixel, clockwise from the tag's own top-left whichever way the tag is turned.
+
+```
+→ detect_tags 152833
+← {"status": "continue"}
+→ <binary chunks totalling 152833 bytes>
+← {"status": "ok", "tags": [{"id": 0, "corners": [[20.0, 20.0], [79.0, 20.0], [79.0, 79.0], [20.0, 79.0]]}]}
+```
+
+- **Beam Studio client**: `OpenCVWebSocket.detectTags` (`packages/core/src/web/helpers/api/open-cv.ts`), used by Print and Cut's ArUco marks.
 
 ### `image_contour <file_length> [<json_params>]`
 

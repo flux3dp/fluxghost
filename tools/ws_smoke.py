@@ -350,6 +350,30 @@ def check_opencv(port):
     bboxes = sorted(bbox(c) for c in contours)
     ok = bboxes == [(20.0, 20.0, 39.0, 39.0), (59.0, 0.0, 59.0, 49.0)]
     record('opencv.image_contour', ok, 'contours=%d bboxes=%s' % (len(contours), bboxes))
+
+    # detect_tags: printed ArUco tags 0-3, 60 px wide, one per corner of a white sheet
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        skip('opencv.detect_tags', 'opencv not installed')
+        ws.close()
+        return
+    sheet = np.full((300, 400), 255, np.uint8)
+    origins = [(20, 20), (320, 20), (20, 220), (320, 220)]
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    for tag_id, (x, y) in enumerate(origins):
+        sheet[y : y + 60, x : x + 60] = cv2.aruco.generateImageMarker(dictionary, tag_id, 60)
+    png = cv2.imencode('.png', sheet)[1].tobytes()
+    ws.send('detect_tags %d' % len(png))
+    ws.json_until(lambda m: m.get('status') == 'continue')
+    ws.send(png, opcode=2)
+    msg = ws.json_until(lambda m: m.get('status') in ('ok', 'Error', 'error', 'fatal'))
+    tags = sorted(msg.get('tags') or [], key=lambda tag: tag['id'])
+    # top-left corner of each tag, as drawn (the last px of a 60 px tag is at +59)
+    found = [(tag['id'], round(tag['corners'][0][0]), round(tag['corners'][0][1])) for tag in tags]
+    expected = [(tag_id, x, y) for tag_id, (x, y) in enumerate(origins)]
+    record('opencv.detect_tags', found == expected, 'tags=%s' % found)
     ws.close()
 
 
