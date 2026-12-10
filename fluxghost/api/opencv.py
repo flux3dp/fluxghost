@@ -86,13 +86,17 @@ def opencv_mixin(cls):
             self.send_json(status='continue')
 
         def cmd_detect_tags(self, params):
-            # detect_tags <file_length>
+            # detect_tags <file_length> [<json_params>]
+            # json_params: {"tag_size": 120}, the width of a tag in image px when known
             # Printed (dark on bright) ArUco tags, corners in the image's own px
-            file_length = int(params.split(' ', 1)[0])
+            params = params.split(' ', 1)
+            file_length = int(params[0])
+            options = json.loads(params[1]) if len(params) > 1 and params[1].strip() else {}
+            tag_size = options.get('tag_size')
 
             def upload_callback(buf):
                 img = Image.open(io.BytesIO(buf)).convert('RGB')
-                ids, corners, rejected = find_tags(cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR))
+                ids, corners, rejected = find_tags(cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR), tag_size=tag_size)
                 logger.info('Detected tags {} ({} rejected)'.format(ids, rejected))
                 self.send_ok(tags=[{'id': i, 'corners': c.tolist()} for i, c in zip(ids, corners)])
 

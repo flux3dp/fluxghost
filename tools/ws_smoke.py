@@ -365,7 +365,7 @@ def check_opencv(port):
     for tag_id, (x, y) in enumerate(origins):
         sheet[y : y + 60, x : x + 60] = cv2.aruco.generateImageMarker(dictionary, tag_id, 60)
     png = cv2.imencode('.png', sheet)[1].tobytes()
-    ws.send('detect_tags %d' % len(png))
+    ws.send('detect_tags %d {"tag_size": 60}' % len(png))
     ws.json_until(lambda m: m.get('status') == 'continue')
     ws.send(png, opcode=2)
     msg = ws.json_until(lambda m: m.get('status') in ('ok', 'Error', 'error', 'fatal'))

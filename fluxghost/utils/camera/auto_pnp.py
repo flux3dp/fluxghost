@@ -42,6 +42,8 @@ MAX_ANISOTROPY = 1.25
 # Promark marks: ArUco tags, engraved bright on black card. Reading only the middle of each cell (default 0.13)
 # keeps the burn spread, which narrows the dark cells, from flipping bits
 TAG_DICT = cv2.aruco.DICT_4X4_50
+# cells across a tag: 4 x 4 of data and the border
+TAG_CELLS = 6
 TAG_IGNORED_MARGIN = 0.33
 
 NOT_ENOUGH_MARKS = 'NOT_ENOUGH_MARKS'
@@ -62,7 +64,7 @@ def undistort_centers(raw_xy, k, d, is_fisheye=True):
     return cv2.fisheye.undistortPoints(pts + (L_PAD, T_PAD), k, d, np.eye(3), k).reshape(-1, 2)
 
 
-def find_tags(img, inverted=False, ignored_margin=None):
+def find_tags(img, inverted=False, ignored_margin=None, tag_size=None):
     """ArUco tags (TAG_DICT) on a frame: (ids, corners [n, 4, 2] in the frame's own px, number of rejected candidates).
 
     Every tag found is returned, a repeated id included; telling which ids to use is the caller's job. Corners run
@@ -70,12 +72,21 @@ def find_tags(img, inverted=False, ignored_margin=None):
 
     :param inverted: the tags are bright on dark (engraved), not dark on bright (printed)
     :param ignored_margin: share of each cell's border left unread, None for the OpenCV default
+    :param tag_size: width of a tag in px when the caller knows it, to size the threshold windows by its cells.
+        The OpenCV windows (3 to 23 px) suit a tag that is small in the frame: on a 120 px tag whose black is
+        mottled (a print seen up close) they break the border into pieces and no candidate forms at all
     """
     params = cv2.aruco.DetectorParameters()
     params.detectInvertedMarker = inverted
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
     if ignored_margin is not None:
         params.perspectiveRemoveIgnoredMarginPerCell = ignored_margin
+    if tag_size:
+        # one to three cells, in three passes like the default
+        low, high = (max(3, int(tag_size / TAG_CELLS * cells) // 2 * 2 + 1) for cells in (1, 3))
+        params.adaptiveThreshWinSizeMin = low
+        params.adaptiveThreshWinSizeMax = high
+        params.adaptiveThreshWinSizeStep = max(1, (high - low) // 2)
     detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(TAG_DICT), params)
     corners, ids, rejected = detector.detectMarkers(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     if ids is None:
