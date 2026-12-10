@@ -42,6 +42,8 @@ MAX_ANISOTROPY = 1.25
 # Promark marks: ArUco tags, engraved bright on black card. Reading only the middle of each cell (default 0.13)
 # keeps the burn spread, which narrows the dark cells, from flipping bits
 TAG_DICT = cv2.aruco.DICT_4X4_50
+# cells across a tag: 4 x 4 of data and the border
+TAG_CELLS = 6
 TAG_IGNORED_MARGIN = 0.33
 
 NOT_ENOUGH_MARKS = 'NOT_ENOUGH_MARKS'
@@ -62,22 +64,44 @@ def undistort_centers(raw_xy, k, d, is_fisheye=True):
     return cv2.fisheye.undistortPoints(pts + (L_PAD, T_PAD), k, d, np.eye(3), k).reshape(-1, 2)
 
 
-def detect_tags(img, k, d, is_fisheye=True):
-    """Inverted ArUco tags on a raw frame: ([{'id', 'corners'}], number of rejected candidates).
+def find_tags(img, inverted=False, ignored_margin=None, tag_size=None):
+    """ArUco tags (TAG_DICT) on a frame: (ids, corners [n, 4, 2] in the frame's own px, number of rejected candidates).
 
     Every tag found is returned, a repeated id included; telling which ids to use is the caller's job. Corners run
-    clockwise from the tag's own top-left whichever way the frame is turned, undistorted like detect_marks.
+    clockwise from the tag's own top-left whichever way the frame is turned.
+
+    :param inverted: the tags are bright on dark (engraved), not dark on bright (printed)
+    :param ignored_margin: share of each cell's border left unread, None for the OpenCV default
+    :param tag_size: width of a tag in px when the caller knows it, to size the threshold windows by its cells.
+        The OpenCV windows (3 to 23 px) suit a tag that is small in the frame: on a 120 px tag whose black is
+        mottled (a print seen up close) they break the border into pieces and no candidate forms at all
     """
     params = cv2.aruco.DetectorParameters()
-    params.detectInvertedMarker = True
+    params.detectInvertedMarker = inverted
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-    params.perspectiveRemoveIgnoredMarginPerCell = TAG_IGNORED_MARGIN
+    if ignored_margin is not None:
+        params.perspectiveRemoveIgnoredMarginPerCell = ignored_margin
+    if tag_size:
+        # one to three cells, in three passes like the default
+        low, high = (max(3, int(tag_size / TAG_CELLS * cells) // 2 * 2 + 1) for cells in (1, 3))
+        params.adaptiveThreshWinSizeMin = low
+        params.adaptiveThreshWinSizeMax = high
+        params.adaptiveThreshWinSizeStep = max(1, (high - low) // 2)
     detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(TAG_DICT), params)
     corners, ids, rejected = detector.detectMarkers(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     if ids is None:
-        return [], len(rejected)
-    und = undistort_centers(np.concatenate(corners).reshape(-1, 2), k, d, is_fisheye).reshape(-1, 4, 2)
-    return [{'id': int(i), 'corners': c.tolist()} for i, c in zip(ids.ravel(), und)], len(rejected)
+        return [], np.empty((0, 4, 2)), len(rejected)
+    return [int(i) for i in ids.ravel()], np.concatenate(corners).reshape(-1, 4, 2), len(rejected)
+
+
+def detect_tags(img, k, d, is_fisheye=True):
+    """Inverted ArUco tags on a raw frame: ([{'id', 'corners'}], number of rejected candidates), as find_tags gives
+    them with the corners undistorted like detect_marks."""
+    ids, corners, rejected = find_tags(img, inverted=True, ignored_margin=TAG_IGNORED_MARGIN)
+    if not ids:
+        return [], rejected
+    und = undistort_centers(corners.reshape(-1, 2), k, d, is_fisheye).reshape(-1, 4, 2)
+    return [{'id': i, 'corners': c.tolist()} for i, c in zip(ids, und)], rejected
 
 
 def merge_exposures(blob_lists):
