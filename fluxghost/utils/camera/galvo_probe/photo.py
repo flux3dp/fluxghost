@@ -24,6 +24,8 @@ DOT_MIN_PEAK = 25.0  # least contrast of a dot over its window's sheet
 DOT_AREA = (0.08, 1.6)
 DOT_ELONG = 2.0  # longest / shortest axis of a dot: the camera already makes dots 1.3-1.5 tall
 DOT_WINDOW = (1.6, 0.9)  # half window, mm: first look, then again around the photo's own offset
+SHIFT_MM = 12.0  # the second look is placed by the dots found this near
+SHIFT_MIN_DOTS = 5
 SATURATED = 250
 # Head-relative bed area read from a frame, mm. The frame shows more (the camera looks forwards and down), but
 # behind this the head is in the way and beyond it there are under 3 px per mm. Beam Studio's region preview of the
@@ -243,6 +245,20 @@ def read_gray(gray, box, park, dots_bed, polarity='bright'):
     if seen.sum() >= 3:
         shift = np.median(first[seen] - rel[seen], axis=0)  # the photo's own offset, from the dots
         meas = dot_cores(gray, rel + shift, box, DOT_WINDOW[1], sign)  # a window that misses the galvo marks
+        # One offset for the whole photo does not hold everywhere: it differs across a frame by more than a 1 mm
+        # dot leaves spare in the window, and a dot cut by the window's edge reads as part of a line (2026-12-15:
+        # 33 dots in one corner of a frame, every one found by the first look). A dot not read that way is looked
+        # for again where the dots around it say it is -- the median offset of those found within SHIFT_MM, not
+        # the dot's own first reading, which may be a galvo mark.
+        off = first - rel
+        lost = np.where(~np.isfinite(meas[:, 0]))[0]
+        local = np.full(rel.shape, np.nan)
+        for i in lost:
+            near = seen & (np.hypot(*(rel - rel[i]).T) <= SHIFT_MM)
+            if near.sum() >= SHIFT_MIN_DOTS:
+                local[i] = rel[i] + np.median(off[near], axis=0)
+        if len(lost):
+            meas[lost] = dot_cores(gray, local, box, DOT_WINDOW[1], sign)[lost]
     else:
         meas = first
     ok = np.isfinite(meas[:, 0])
