@@ -17,7 +17,7 @@ without a machine:
     camera     binary PNG frame streaming
     toolpath   upload_plain_svg + divide_svg  (skipped if fluxsvg missing —
                a SKIP is NOT a pass when you changed toolpath code)
-    opencv     image_contour, solve_galvo_coupon on a synthetic coupon
+    opencv     image_contour, solve_galvo_coupon on a synthetic coupon, galvo_probe_* on a real frame
                (the camera `require_frame d<dpmm>` remap path needs a fisheye
                model + params the simulator does not have; see
                tests/usage/test_camera_dpmm.py)
@@ -417,6 +417,70 @@ def check_galvo_coupon(port):
     record('opencv.solve_galvo_coupon.ruler_invalid', ok, json.dumps(msg))
 
 
+def check_galvo_probe(port):
+    # galvo_probe_*: the layout as plain data, one real head-camera frame of the 2026-12-11 sheet read
+    # through the upload path, and the sets solved from that run's rings
+    fixtures = os.path.join(ROOT, 'tests', 'usage', 'fixtures', 'galvo_probe')
+    try:
+        with open(os.path.join(fixtures, 'run-1211.json')) as f:
+            run = json.load(f)
+        with open(os.path.join(fixtures, 'mk-p1-x420-y200-e2500.jpg'), 'rb') as f:
+            jpeg = f.read()
+    except OSError as e:
+        skip('opencv.galvo_probe', 'fixture missing (%s)' % e)
+        return
+    done = ('ok', 'fail', 'error', 'fatal', 'Error')
+    ws = WS(port, '/ws/opencv', timeout=60)
+    ws.send('galvo_probe_layout %s' % json.dumps({'field': 90}))
+    msg = ws.json_until(lambda m: m.get('status') in done)
+    ok = msg.get('status') == 'ok' and len(msg.get('passes', [])) == 7 and len(msg.get('dots', [])) == 400
+    record(
+        'opencv.galvo_probe_layout',
+        ok,
+        'status=%s passes=%s dots=%s' % (msg.get('status'), len(msg.get('passes', [])), len(msg.get('dots', []))),
+    )
+
+    ws.send('galvo_probe_layout %s' % json.dumps({'field': 100}))
+    msg = ws.json_until(lambda m: m.get('status') in done)
+    record(
+        'opencv.galvo_probe_layout.bad_field',
+        msg.get('status') == 'fail' and msg.get('info') == 'BAD_PARAMS',
+        json.dumps(msg)[:200],
+    )
+
+    # that sheet was the layout before the edge rings: its dots are sent as the layout's would be found
+    options = {'camera': run['camera'], 'park': [420, 200], 'centre': run['centre'], 'field': 90, 'polarity': 'bright'}
+    ws.send('galvo_probe_detect %d %s' % (len(jpeg), json.dumps(options)))
+    ws.json_until(lambda m: m.get('status') == 'continue')
+    for start in range(0, len(jpeg), 1000000):
+        ws.send(jpeg[start : start + 1000000], opcode=2)
+    msg = ws.json_until(lambda m: m.get('status') in done)
+    ok = msg.get('status') == 'ok' and len(msg.get('rings', [])) > 240 and msg.get('dots_found', 0) > 200
+    record(
+        'opencv.galvo_probe_detect',
+        ok,
+        'status=%s rings=%s dots=%s/%s'
+        % (msg.get('status'), len(msg.get('rings', [])), msg.get('dots_found'), msg.get('dots_in_view')),
+    )
+
+    options = {
+        'field': 90,
+        'centre': run['centre'],
+        'photos': list(run['photos'].values()),
+        'changes': run['changes'],
+        'baseline': run['baseline'],
+    }
+    ws.send('galvo_probe_solve %s' % json.dumps(options))
+    msg = ws.json_until(lambda m: m.get('status') in done)
+    # no edge rings on that sheet: the command, which asks for them, must say so
+    record(
+        'opencv.galvo_probe_solve.rings_missing',
+        msg.get('status') == 'fail' and msg.get('info') == 'RINGS_MISSING',
+        json.dumps(msg)[:200],
+    )
+    ws.close()
+
+
 def check_contours(port):
     # group_contours: two identical squares + one triangle -> one group of 2 (singleton dropped)
     sq = [[0, 0], [100, 0], [100, 100], [0, 100]]
@@ -479,6 +543,7 @@ def main():
         check_toolpath(port)
         check_opencv(port)
         check_galvo_coupon(port)
+        check_galvo_probe(port)
         check_contours(port)
     finally:
         proc.terminate()

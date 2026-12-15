@@ -9,6 +9,8 @@ import numpy as np
 from fluxghost.utils.camera import frame_dump
 from fluxghost.utils.camera.corner_detection.find_corners import find_blob_centers
 from fluxghost.utils.camera.galvo_coupon import SolveError, solve_galvo_coupon
+from fluxghost.utils.camera.galvo_probe import ProbeError
+from fluxghost.utils.camera.galvo_probe import api as galvo_probe
 from fluxghost.utils.camera.general import open_frame
 
 from .misc import BinaryHelperMixin, BinaryUploadHelper, OnTextMessageMixin
@@ -27,6 +29,12 @@ def opencv_mixin(cls):
                 'image_contour': [self.cmd_image_contour],
                 'solve_galvo_coupon': [self.cmd_solve_galvo_coupon],
                 'save_galvo_capture': [self.cmd_save_galvo_capture],
+                'galvo_probe_layout': [self.cmd_galvo_probe_json, galvo_probe.get_layout],
+                'galvo_probe_coarse': [self.cmd_galvo_probe_photo, galvo_probe.coarse_photo],
+                'galvo_probe_coarse_solve': [self.cmd_galvo_probe_json, galvo_probe.coarse_solve],
+                'galvo_probe_pitch': [self.cmd_galvo_probe_photo, galvo_probe.pitch_photo],
+                'galvo_probe_detect': [self.cmd_galvo_probe_photo, galvo_probe.detect],
+                'galvo_probe_solve': [self.cmd_galvo_probe_json, galvo_probe.probe_solve],
             }
             self.imgs = {}
             self.imgs_history = collections.deque([])
@@ -193,6 +201,47 @@ def opencv_mixin(cls):
                 self.send_ok(folder=folder, written=written)
 
             helper = BinaryUploadHelper(int(file_length), upload_callback)
+            self.set_binary_helper(helper)
+            self.send_json(status='continue')
+
+        def _galvo_probe_run(self, handler, *args):
+            # HEXA G probe calibration (utils/camera/galvo_probe, docs/api/opencv.md). A stage that
+            # cannot give a result answers fail with a code Beam Studio has a message for.
+            try:
+                result = handler(*args)
+            except ProbeError as e:
+                logger.warning('galvo probe %s failed: %s: %s', handler.__name__, e.info, e.reason)
+                self.send_json(status='fail', info=e.info, reason=e.reason)
+                return
+            except (KeyError, ValueError, TypeError) as e:
+                logger.exception('galvo probe %s: bad parameters', handler.__name__)
+                self.send_json(status='fail', info='BAD_PARAMS', reason='%s: %s' % (type(e).__name__, e))
+                return
+            self.send_ok(**result)
+
+        def cmd_galvo_probe_json(self, params, handler):
+            # <command> <json_params>
+            try:
+                options = json.loads(params)
+            except ValueError as e:
+                self.send_json(status='fail', info='BAD_PARAMS', reason=str(e))
+                return
+            self._galvo_probe_run(handler, options)
+
+        def cmd_galvo_probe_photo(self, params, handler):
+            # <command> <file_length> <json_params>: continue, then the raw head-camera frame
+            params = params.split(' ', 1)
+            file_length = int(params[0])
+            try:
+                options = json.loads(params[1])
+            except (IndexError, ValueError) as e:
+                self.send_json(status='fail', info='BAD_PARAMS', reason=str(e))
+                return
+
+            def upload_callback(buf):
+                self._galvo_probe_run(handler, buf, options)
+
+            helper = BinaryUploadHelper(file_length, upload_callback)
             self.set_binary_helper(helper)
             self.send_json(status='continue')
 

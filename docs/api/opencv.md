@@ -2,7 +2,7 @@
 
 `ws://127.0.0.1:8000/ws/opencv`
 
-General OpenCV image service. The client uploads an image once (keyed by its URL), then can request unsharp-mask sharpening of that cached image; the sharpened result is returned as a PNG binary frame. It also provides one-shot circular-blob detection (`detect_blobs`) used by Beam Studio's Print and Cut alignment, silhouette contours (`image_contour`) and the HEXA G galvo field-lens calibration solver (`solve_galvo_coupon`).
+General OpenCV image service. The client uploads an image once (keyed by its URL), then can request unsharp-mask sharpening of that cached image; the sharpened result is returned as a PNG binary frame. It also provides one-shot circular-blob detection (`detect_blobs`) used by Beam Studio's Print and Cut alignment, silhouette contours (`image_contour`), the HEXA G galvo field-lens calibration solver (`solve_galvo_coupon`) and the probe-based galvo calibration that replaces it (`galvo_probe_*`).
 
 - **Handler**: `fluxghost/api/opencv.py` (`opencv_mixin`), wrapper `fluxghost/websocket/opencv.py`, route `fluxghost/http_websocket_route.py:29` - **Beam Studio client**: `packages/core/src/web/helpers/api/open-cv.ts` (`OpenCVWebSocket`, used by the Sharpen dialog `app/components/dialogs/image/Sharpen.tsx`)
 
@@ -78,6 +78,48 @@ Response `contours` is a list of contours, each a list of `[x, y]` points in ima
 ```
 
 - **Beam Studio client**: `OpenCVWebSocket.imageContour` (`packages/core/src/web/helpers/api/open-cv.ts`), used by `app/components/dialogs/PrintAndCut/utils/computeCutPathD.ts` (caches the contours per design, offsets them with ClipperOffset, and falls back to a bounding-box outline when this call fails).
+
+### `galvo_probe_*` — HEXA G galvo calibration by probe passes
+
+Six commands for Beam Studio's galvo calibration (spec: beam-studio `docs/prd/hexa-ii-galvo/galvo-probe-calibration.md`). The galvo marks a sheet in seven passes — the pattern, then one pass per shape parameter — among dots the nozzle engraved first; every galvo ring is placed by the dots around it in the same photo, so the head camera's own error cancels. Implementation: `fluxghost/utils/camera/galvo_probe/` (`layout`, `photo`, `measure`, `solve`, `coarse`, `pitch`; `api.py` is what these commands call). Nothing is kept between commands: a photo command answers with what was read, and the solving commands take those answers back.
+
+Photo commands are `<command> <file_length> <json_params>` → `continue` → the **raw** head-camera frame (not a remap; EXIF orientation is applied as everywhere else) → `ok` / `fail`. JSON commands are `<command> <json_params>`. Common photo keys: `camera` (`{k, d, rvec, tvec}`, the head camera's saved parameters), `park` (`[x, y]` bed mm of the head when the frame was taken), `centre` (`[x, y]` bed mm the lens centre was commanded to), `field` (70 / 90 / 110), `polarity` (`"bright"`: marks lighter than the sheet, black card; `"dark"`: darker, cardboard or wood), `box` (optional `[x0, y0, x1, y1]`, the head-relative bed area read from a frame, default `[-160, 0, 0, 140]`). The frame is rectified to 20 px/mm with the camera parameters, which only have to be good to about 1.5 mm.
+
+A stage that cannot give a result answers `{"status": "fail", "info": <code>, "reason": <text>}`:
+
+| `info` | meaning |
+|---|---|
+| `BAD_PARAMS` | a key is missing or malformed, or there is no layout for the field |
+| `DOTS_TOO_FEW` | the dot-scale photos do not share enough marks |
+| `RINGS_MISSING` | a node, most of a pass's probe rings or most edge rings were not read; `reason` lists the nodes |
+| `MIRRORED` | the identity ring (or the coarse pattern's tick) is on the wrong side: an axis is inverted |
+| `COARSE_NOT_READ` | the coarse pattern's frames or tick are not in the photo |
+| `COARSE_OUT_OF_RANGE` | the coarse pattern is under 0.6 or over 1.6 of its size, or the bulge change did not move it |
+| `RESPONSE_OUT_OF_RANGE` | a probe pass moved the marks under 0.4 or over 2.5 times what its parameter should |
+| `ILL_CONDITIONED` | the measurement does not tell the parameters apart |
+| `TILE_OUT_OF_RANGE` | a tile larger than the field |
+
+| command | params | answer |
+|---|---|---|
+| `galvo_probe_layout` | `{field}` | `passes` (7 × `{pass, paths, key?, param?, change?}`, field mm polylines; passes 1–6 name the card key / `galvoParameters` entry to change and by how much), `dots` (nozzle dots, field mm), `dot_r`, `dot_pitch`, `coarse` (`set_a`, `set_b`, `change`), `parks` (six head positions for the measurement photos, relative to the lens centre), `pitch_check` (`{pitches, move}`), `extent` |
+| `galvo_probe_coarse` (photo) | common keys | `size_x`, `size_y` (the pattern against its commanded size), `bow_a`, `bow_b` (corners against the middle of each side: left, right, top, bottom), `tick`, `centre` |
+| `galvo_probe_coarse_solve` | `{field, baseline, readings}` — `readings` the answers above, `baseline` `{galvoParameters}` set A was marked with | `galvoParameters` (new scale and bulge, the rest as given), `size`, `bow`, `gain`, `edge_error_mm`, `converged` (these marks were already within 0.6 mm at the field edge) |
+| `galvo_probe_pitch` (photo) | `camera`, `polarity`, `box`; for the second photo also `first` (the first answer's `marks`), `move` (mm the head moved) and `axis` (`"x"` / `"y"`) | first photo: `marks`; second: `scale` (fraction, + = the sheet's dots are further apart than designed), `scale_se`, `matched`, `turn_deg` |
+| `galvo_probe_detect` (photo) | common keys; optional `band` (`[low, high]` sheet brightness wanted) and `min_share` (default 0.85) | `rings` (`[x, y, r, w]` bed mm), `dots_found`, `dots_in_view`, `halves` (near / far half of the frame: `expected`, `found`, `sheet`, `saturated`, `advice` = `ok` / `raise` / `lower` / `none` for the exposure) |
+| `galvo_probe_solve` | `{baseline, tiles?}` plus either `{field, centre, photos, changes, dot_scale?}` (`photos`: the `rings` of every photo, `changes`: the six passes' parameter changes, `dot_scale`: the two `scale` figures) or `{record}` (a kept measurement) | `sets` (keyed `"50"`, `"80"`, …, `"full"`: `{field: {angle}, galvoParameters, predicted, tile, walk}`), `as_marked`, `record` (the solver's whole input, to keep on the machine), `default_tile`, `measured` |
+
+`tiles` is `[{"tile": 50, "walk": 7.5}, {"tile": 80}, {"tile": null}]` (`null` = the whole field); left out, the field's usual sizes are solved (70: 50, 60, full; 90: 50, 80, 90, full; 110: 50, 100, 110, full; the 50 mm tile with a ±7.5 mm seam walk). `baseline` is `{field: {angle}, galvoParameters}` the sheet was marked with. Each set is solved so the two sides of that tile's seams land on each other, with the marks' own errors at weight 0.3; `predicted` gives the seam mismatch before and after and the marks' residual.
+
+```
+→ galvo_probe_detect 381236 {"camera": {...}, "park": [420, 200], "centre": [350, 250], "field": 90, "polarity": "bright"}
+← {"status": "continue"}
+→ <binary chunks totalling 381236 bytes>
+← {"status": "ok", "rings": [[311.99, 212.03, 1.24, 0.38], ...], "dots_found": 283, "dots_in_view": 304, "halves": [{"half": "near", "expected": 200, "found": 192, "sheet": 13.0, "saturated": 0.0, "advice": "ok"}, ...]}
+```
+
+Tests: `tests/usage/test_galvo_probe.py` (synthetic sheets for the three lenses and both polarities, and the 2026-12-11 MOPA 90 run kept in `tests/usage/fixtures/galvo_probe/`); `tools/ws_smoke.py` covers the commands.
+
+- **Beam Studio client**: `packages/core/src/web/helpers/api/open-cv.ts`, used by `helpers/device/galvoProbe/`.
 
 ### `save_galvo_capture <file_length> <json_meta>`
 
