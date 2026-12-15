@@ -19,7 +19,9 @@ RULER_MM = 16.0  # dots this near a ring place it
 RULER_MIN_DOTS = 6
 RULER_MAX_RES = 0.25  # a dot the affine cannot place within this is dropped and the affine fitted again
 DOT_MIN_PEAK = 25.0  # least contrast of a dot over its window's sheet
-DOT_AREA = (0.08, 0.6)  # mm^2 at half its peak
+# mm^2 at half its peak. The dots are drawn 0.5 mm^2; at 20% / 500 mm/s / 250 DPI on black card they read
+# 0.64-0.96 at exposure 2500 and 0.85-1.22 at 5000 (2026-12-15), and with 0.6 as the limit none was taken.
+DOT_AREA = (0.08, 1.6)
 DOT_ELONG = 2.0  # longest / shortest axis of a dot: the camera already makes dots 1.3-1.5 tall
 DOT_WINDOW = (1.6, 0.9)  # half window, mm: first look, then again around the photo's own offset
 SATURATED = 250
@@ -84,7 +86,7 @@ def blobs(gray, box, sign):
     out = []
     for i in range(1, n):
         x, y, w, h, area = stats[i]
-        if not (4 <= h <= 40 and 4 <= w <= 40) or not 0.08 <= area / PX**2 <= 0.7:
+        if not (4 <= h <= 40 and 4 <= w <= 40) or not 0.08 <= area / PX**2 <= 2.0:
             continue
         v = top[y : y + h, x : x + w] * (lab[y : y + h, x : x + w] == i)
         yy, xx = np.mgrid[y : y + h, x : x + w]
@@ -96,8 +98,11 @@ def to_gray(img):
     return (img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)).astype(np.float32)
 
 
-def _core(window, sign, xx, yy):
-    """Centroid (window px) of a round, dot-sized blob standing out of the window by `sign` (+1 brighter, -1 darker)."""
+def _core(window, sign, xx, yy, glare=False):
+    """Centroid (window px) of a round, dot-sized blob standing out of the window by `sign` (+1 brighter, -1 darker).
+    With `glare`, a window with white in it other than the blob itself is refused: a bright dot cannot be told from
+    a reflection. The dot's own white does not count -- a well exposed dot is white (2026-12-15: at exposure 5000
+    every window was refused for the dot in it)."""
     v = sign * (window - np.median(window))
     peak = v.max()
     if peak < DOT_MIN_PEAK:
@@ -105,6 +110,8 @@ def _core(window, sign, xx, yy):
     mask = (v >= 0.5 * peak).astype(np.uint8)
     lab = cv2.connectedComponents(mask)[1]
     mask = lab == lab[np.unravel_index(np.argmax(v), v.shape)]
+    if glare and ((window >= SATURATED) & ~mask).mean() > 0.02:
+        return None
     area = mask.sum() / PX**2
     if not DOT_AREA[0] <= area <= DOT_AREA[1]:
         return None  # a galvo line, a blotch, a speck
@@ -132,9 +139,7 @@ def dot_cores(gray, nominal, box, win, sign):
         if x0 < 0 or y0 < 0 or x0 + 2 * h >= gray.shape[1] or y0 + 2 * h >= gray.shape[0]:
             continue
         window = gray[y0 : y0 + 2 * h, x0 : x0 + 2 * h]
-        if sign > 0 and (window >= SATURATED).mean() > 0.02:
-            continue  # a reflection: a bright dot cannot be told from it
-        c = _core(window, sign, xx, yy)
+        c = _core(window, sign, xx, yy, glare=sign > 0)
         if c is not None:
             out[i] = (np.array([x0, y0]) + c + 0.5) / PX + box[:2]
     return out

@@ -336,6 +336,35 @@ class CoarseTest(unittest.TestCase):
         self.assertEqual(e.exception.info, 'COARSE_NOT_READ')
 
 
+class DotSizeTest(unittest.TestCase):
+    """2026-12-15, MOPA 90: dots engraved at 20% / 500 mm/s / 250 DPI read 1 mm across and white, and none was
+    taken -- 0 of 353 at exposure 5000, 30 at 2500."""
+
+    @staticmethod
+    def _window(dot_mm2, sheet=50.0, level=255.0):
+        h = int(photo.DOT_WINDOW[0] * photo.PX)
+        yy, xx = np.mgrid[0 : 2 * h, 0 : 2 * h]
+        window = np.full((2 * h, 2 * h), sheet, np.float32)
+        window[np.hypot(xx - h, yy - h) <= np.sqrt(dot_mm2 / np.pi) * photo.PX] = level
+        return window, xx, yy
+
+    def test_a_large_white_dot_is_a_dot(self):
+        for area in (0.5, 0.9, 1.2):
+            window, xx, yy = self._window(area)
+            c = photo._core(window, 1, xx, yy, glare=True)
+            self.assertIsNotNone(c, area)
+            self.assertLess(np.hypot(*(c - window.shape[0] / 2)), 0.6)
+
+    def test_white_beside_the_dot_is_a_reflection(self):
+        window, xx, yy = self._window(0.9)
+        window[:6, :] = 255.0
+        self.assertIsNone(photo._core(window, 1, xx, yy, glare=True))
+
+    def test_a_blotch_is_not_a_dot(self):
+        window, xx, yy = self._window(2.5)
+        self.assertIsNone(photo._core(window, 1, xx, yy, glare=True))
+
+
 class ExposureAdviceTest(unittest.TestCase):
     def half(self, found, sheet, saturated=0.0):
         return {'half': 'near', 'expected': 100, 'found': found, 'sheet': sheet, 'saturated': saturated}
