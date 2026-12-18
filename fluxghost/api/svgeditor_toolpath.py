@@ -363,6 +363,7 @@ def laser_svgeditor_api_mixin(cls):
             is_rotary_task = False
             start_with_home = True
             fcode_version = 1
+            front_gcode = False
 
             for i, param in enumerate(params):
                 if not param.startswith('-'):
@@ -517,6 +518,8 @@ def laser_svgeditor_api_mixin(cls):
                         svgeditor2taskcode_kwargs['watt'] = int(params[i + 1])
                 elif param == '-s-curve':
                     svgeditor2taskcode_kwargs['s_curve'] = True
+                elif param == '-front-gcode':
+                    front_gcode = True
 
             self.factory_kwargs['hardware_name'] = hardware_name
             svgeditor2taskcode_kwargs['hardware_name'] = hardware_name
@@ -531,6 +534,7 @@ def laser_svgeditor_api_mixin(cls):
                         'SOFTWARE': 'fluxclient-%s-BS' % __version__,
                         'START_WITH_HOME': '1' if start_with_home else '0',
                         '3D_CURVE_TASK': '1' if self.curve_engraving_detail else '0',
+                        'FRONT_GCODE': '1' if front_gcode else '0',
                     }
                 )
                 logger.info('FCode Version: %d', fcode_version)

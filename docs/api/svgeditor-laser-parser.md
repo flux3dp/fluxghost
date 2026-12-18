@@ -130,6 +130,7 @@ Flags (`:370-514`), with the `svgeditor2taskcode` kwarg they set:
 | `-expected-module <n>` | int | `expected_module` (detected layer-module id) |
 | `-watt <n>` | int | `watt` |
 | `-s-curve` | — | `s_curve` acceleration planning |
+| `-front-gcode` | — | fcode metadata `FRONT_GCODE` = `1` (`0` when absent); read by firmware 6.5.8+ |
 
 Flow (`:519-591`):
 
