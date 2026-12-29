@@ -24,6 +24,9 @@ STAGE_CONNECTED = '{"status": "connected"}'
 STAGE_TIMEOUT = '{"status": "error", "error": "TIMEOUT"}'
 
 
+# `task <name>`: the robot method of the same name opens the task. raw and quit are handled apart.
+SUB_TASKS = ('auto_cover', 'cartridge_io', 'control_task', 'red_laser_measure', 'z_speed_limit_test')
+
 # Tasks the device runs with handler.binary_mode on: their commands go out unframed.
 BINARY_MODE_TASKS = {'cartridge_io', 'control_task'}
 
@@ -534,14 +537,10 @@ def control_api_mixin(cls):
             if task_type == 'raw':
                 self.task_begin_raw()
                 return
-            method_map = {
-                'auto_cover': self.robot.auto_cover,
-                'cartridge_io': self.robot.cartridge_io,
-                'control_task': self.robot.control_task,
-                'red_laser_measure': self.robot.red_laser_measure,
-                'z_speed_limit_test': self.robot.z_speed_limit_test,
-            }
-            method = method_map.get(task_type)
+            # Looked up by name, only for the task asked for: a fluxclient from before one of these
+            # existed (control_task is the newest) answers "Unknown task" for that one and still
+            # serves the others, instead of failing every task command on a missing attribute.
+            method = getattr(self.robot, task_type, None) if task_type in SUB_TASKS else None
             if method is None:
                 self.send_error('Unknown task: {}'.format(task_type))
                 return

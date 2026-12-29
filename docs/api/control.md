@@ -163,7 +163,7 @@ All use the same download flow: repeated `{"status": "transfer", "completed": n,
 | command | behavior |
 |---|---|
 | `task raw` | opens the device's raw (grbl-style) socket and pipes it to the websocket (`control.py:548-552`) |
-| `task auto_cover` / `task cartridge_io` / `task control_task` / `task red_laser_measure` / `task z_speed_limit_test` | starts the named maintenance task on the robot (`control.py:535-546`); unknown types answer `error Unknown task: <type>` |
+| `task auto_cover` / `task cartridge_io` / `task control_task` / `task red_laser_measure` / `task z_speed_limit_test` | starts the named maintenance task on the robot (`handle_task_command`); unknown types answer `error Unknown task: <type>`, and so does a task the installed fluxclient does not have yet (`control_task` needs a fluxclient with `FluxRobot.control_task`) |
 | `task quit` | quits the active task (`control.py:554-557`), `ok` + `task: ""` |
 
 On success the server answers `{"status": "ok", "task": "<type>", "cmd": "task <type>"}`.
