@@ -140,7 +140,7 @@ Tests: `tests/usage/test_galvo_probe.py` (synthetic sheets for the three lenses 
 
 ### `save_galvo_capture <file_length> <json_meta>`
 
-Keeps the client's side of a galvo calibration capture next to the frames the camera endpoint kept for it (`require_frame d<dpmm>`, see camera.md: `~/Downloads/fluxghost-frames/<session>/`). Same two-phase upload as `solve_galvo_coupon`: `continue`, then the stitched image's bytes. Nothing is computed; it is for looking at a failed solve stage by stage. Implementation: `fluxghost/utils/camera/frame_dump.py` (`save_capture`).
+Keeps the client's side of a galvo calibration capture next to the frames the camera endpoint kept for it (`require_frame d<dpmm>` with `GHOST_DEBUG_IMG=1`, see camera.md: `<GHOST_DEBUG_IMG_DIR>/frames/<session>/`; without it there are no frames and the answer is `NO_DUMP`). Same two-phase upload as `solve_galvo_coupon`: `continue`, then the stitched image's bytes. Nothing is computed; it is for looking at a failed solve stage by stage. Implementation: `fluxghost/utils/camera/frame_dump.py` (`save_capture`).
 
 Written into the most recent frame folder (`frame_dump.latest_folder()`):
 

@@ -10,10 +10,12 @@ import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image
 
+from fluxghost import debug
 from fluxghost.api.camera import camera_api_mixin
 from fluxghost.utils.camera import frame_dump
 from fluxghost.utils.camera.frame_dump import FrameDump
@@ -55,21 +57,20 @@ class FrameDumpTest(unittest.TestCase):
         self.assertIsNone(dump.save(b'raw', b'remap', dpmm=20))
         self.assertEqual(os.listdir(self.root), [])
 
-    def test_env_switch_and_dir(self):
-        old = {k: os.environ.get(k) for k in ('FLUXGHOST_FRAME_DUMP', 'FLUXGHOST_FRAME_DUMP_DIR')}
-        try:
-            os.environ['FLUXGHOST_FRAME_DUMP'] = '0'
+    def test_follows_the_debug_image_switch(self):
+        # off for a user: only GHOST_DEBUG_IMG=1 (fluxghost/debug) turns it on, under its directory
+        with mock.patch.object(debug, 'WRITE_DEBUG_IMG', False):
             self.assertFalse(frame_dump.is_enabled())
-            os.environ['FLUXGHOST_FRAME_DUMP'] = '1'
+            dump = FrameDump(root=str(self.root))
+            self.assertIsNone(dump.save(jpeg(10), jpeg(20), dpmm=20))
+            self.assertEqual(os.listdir(self.root), [])
+        with mock.patch.object(debug, 'WRITE_DEBUG_IMG', True), mock.patch.object(
+            debug, 'DEBUG_IMG_DIR', str(self.root / 'elsewhere')
+        ):
             self.assertTrue(frame_dump.is_enabled())
-            os.environ['FLUXGHOST_FRAME_DUMP_DIR'] = str(self.root / 'elsewhere')
-            self.assertEqual(frame_dump.base_dir(), str(self.root / 'elsewhere'))
-        finally:
-            for k, v in old.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
+            self.assertEqual(frame_dump.base_dir(), str(self.root / 'elsewhere' / 'frames'))
+            folder = FrameDump().save(jpeg(10), jpeg(20), dpmm=20)
+            self.assertEqual(os.path.dirname(folder), str(self.root / 'elsewhere' / 'frames'))
 
 
 class SaveCaptureTest(unittest.TestCase):

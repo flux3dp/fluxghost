@@ -1,4 +1,7 @@
-"""Keep a copy of the frames a measurement asked for, on the computer running fluxghost.
+"""Development aid: keep a copy of the frames a measurement asked for, on the computer running fluxghost.
+
+Off unless fluxghost runs with GHOST_DEBUG_IMG=1, the switch of every other
+debug image it writes (fluxghost/debug); nothing is written for a user.
 
 The galvo calibration capture (Beam Studio, `require_frame d<dpmm>`) stitches
 25 patches into one image and the solver reports on that; when it fails there
@@ -6,8 +9,8 @@ is no way back to the photographs the patches were cut from. So each frame
 asked for at an explicit px/mm is written out as it came from the device and
 as it was sent back, numbered in the order they arrived:
 
-    ~/Downloads/fluxghost-frames/20261029-143012/01-raw.jpg
-    ~/Downloads/fluxghost-frames/20261029-143012/01-remap.jpg
+    debug-imgs/frames/20261029-143012/01-raw.jpg
+    debug-imgs/frames/20261029-143012/01-remap.jpg
 
 One folder per camera connection, named for its first frame. Plain previews
 (`require_frame`, `require_frame l`) are never written.
@@ -19,9 +22,9 @@ remaps, so they are exactly what the client stitched -- one NN-patch.png per
 frame. The three stages are then side by side for a look at whether the L
 marks and the nodes survive each one.
 
-FLUXGHOST_FRAME_DUMP=0 turns it off; FLUXGHOST_FRAME_DUMP_DIR moves it. A
-failure to write is logged and the frame is still sent: a missing copy must
-never cost a capture.
+`debug-imgs` is GHOST_DEBUG_IMG_DIR, relative to where fluxghost was started
+unless it is set to an absolute path. A failure to write is logged and the
+frame is still sent: a missing copy must never cost a capture.
 """
 
 import glob
@@ -33,9 +36,11 @@ import time
 
 from PIL import Image
 
+from fluxghost import debug
+
 logger = logging.getLogger('API.CAMERA.DUMP')
 
-DEFAULT_DIR = os.path.join('~', 'Downloads', 'fluxghost-frames')
+FRAMES_DIR = 'frames'
 
 # The folder the last frame went to, whichever connection wrote it: the
 # stitched capture arrives on another websocket and belongs with its frames.
@@ -47,11 +52,11 @@ def latest_folder():
 
 
 def is_enabled():
-    return os.environ.get('FLUXGHOST_FRAME_DUMP', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+    return debug.WRITE_DEBUG_IMG
 
 
 def base_dir():
-    return os.path.expanduser(os.environ.get('FLUXGHOST_FRAME_DUMP_DIR') or DEFAULT_DIR)
+    return os.path.join(os.path.expanduser(debug.DEBUG_IMG_DIR), FRAMES_DIR)
 
 
 class FrameDump:
