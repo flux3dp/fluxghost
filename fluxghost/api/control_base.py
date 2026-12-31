@@ -148,7 +148,14 @@ def control_base_mixin(cls):
                     last_reported = translated_ratio
                 if sent == size:
                     self.binary_handler = None
-                    finish()
+                    # This reply is the device's commit result. A complete
+                    # error frame leaves the stream aligned for the next
+                    # command. A lost session still takes the fatal path.
+                    try:
+                        finish()
+                    except RobotError as error:
+                        self.send_error(error.error_symbol)
+                        return
                     cb()
 
             self.binary_handler = binary_handler

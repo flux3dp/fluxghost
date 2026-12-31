@@ -192,7 +192,7 @@ Used by `file upload`, deprecated `upload`, `update_*fw`, `update_laser_records`
 
 Two implementations in `control_base.py`:
 
-- `simple_binary_transfer` (`control_base.py:138-155`) streams chunks straight to the device and reports `uploading` at most once per percentage point.
+- `simple_binary_transfer` in `control_base.py` streams chunks straight to the device and reports `uploading` at most once per percentage point. After the last chunk, wait for the device's commit result. If the destination directory was removed, a complete device refusal returns `{"status":"error","error":["NOT_EXIST","NOT_DIR"]}` and the connection remains usable. A lost device session is still fatal.
 - `simple_binary_receiver` (`control_base.py:157-174`) buffers the whole payload in memory first (used by firmware/calibration updates, which then report `uploading` per device-side callback); receiving more bytes than announced is fatal `NOT_MATCH`.
 
 While a `binary_handler` is armed, incoming binary frames are fed to it; a binary frame with no armed handler is fatal `PROTOCOL_ERROR` (`control_base.py:125-133`). If no binary data arrives for 60 s the server sends fatal `TIMEOUT WAITING_BINARY` and closes (`websocket/base.py:59-61`).
